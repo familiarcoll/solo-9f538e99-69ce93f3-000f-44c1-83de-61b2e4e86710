@@ -9,6 +9,8 @@ venv/
 # Runtime checkpoint (created on first start; the data/ dir is kept via .gitkeep)
 data/checkpoint.json
 data/checkpoint.tmp
+data/acceptance.json
+data/acceptance.json.tmp
 data/*.lock
 
 # OS / editor

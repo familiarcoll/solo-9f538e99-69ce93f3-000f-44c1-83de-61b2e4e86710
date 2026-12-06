@@ -6,6 +6,7 @@
 
 const bootEl = document.getElementById("boot-state");
 let S = JSON.parse(bootEl.textContent);
+window.S = S; // 供验收样例模块（app-acceptance.js）读取特征名等共享上下文
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -586,10 +587,16 @@ function renderActivity() {
 
 function applyState(next) {
   S = next;
+  window.S = S;
   renderHeader();
   renderStatus();
   renderMatrix();
   renderActivity();
+
+  // 验收模块的 staleness 依赖当前 revision/schema，同步刷新。
+  if (window.ACCEPTANCE && window.ACCEPTANCE.refresh) {
+    window.ACCEPTANCE.refresh().catch(() => {});
+  }
 
   // Schema change means the head actually switched: resync the label draft
   // and repair any batch rows whose label id was removed.

@@ -15,6 +15,10 @@ def studio():
     return current_app.extensions["studio"]
 
 
+def acceptance():
+    return current_app.extensions["acceptance"]
+
+
 def json_body() -> dict[str, Any]:
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
@@ -27,7 +31,11 @@ def json_body() -> dict[str, Any]:
 @bp.get("/")
 def index():
     state = studio().snapshot()
-    return render_template("index.html", boot=state)
+    # Keep the checkpoint boot document byte-shape compatible with the console;
+    # the acceptance console receives its own boot script tag.
+    return render_template(
+        "index.html", boot=state, acceptance_boot=acceptance().snapshot()
+    )
 
 
 @bp.get("/api/health")
@@ -90,7 +98,40 @@ def reset_checkpoint():
     return jsonify({"ok": True, "state": state})
 
 
+# ------------------------------------------------------------- acceptance 验收
+
+@bp.get("/api/acceptance/state")
+def acceptance_state():
+    return jsonify({"ok": True, "acceptance": acceptance().snapshot()})
+
+
+@bp.post("/api/acceptance/run")
+def acceptance_run():
+    body = json_body()
+    doc = acceptance().run_round(
+        domains_raw=body.get("domains"),
+        max_trials_raw=body.get("max_trials"),
+        reverify=body.get("reverify", True),
+    )
+    return jsonify({"ok": True, "acceptance": doc})
+
+
+@bp.post("/api/acceptance/clear")
+def acceptance_clear():
+    return jsonify({"ok": True, "acceptance": acceptance().clear()})
+
+
 def register_error_handlers(app) -> None:
+    from .acceptance import AcceptanceError
+    from .studio import StudioError
+
+    @app.errorhandler(AcceptanceError)
+    def handle_acceptance_error(error: AcceptanceError):
+        return (
+            jsonify({"ok": False, "error": {"code": error.code, "message": str(error)}}),
+            error.status,
+        )
+
     @app.errorhandler(StudioError)
     def handle_studio_error(error: StudioError):
         return (

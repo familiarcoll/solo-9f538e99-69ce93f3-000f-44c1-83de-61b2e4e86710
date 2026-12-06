@@ -94,6 +94,27 @@ class Studio:
         with self._lock:
             return copy.deepcopy(self.state)
 
+    def booked_head_snapshot(self) -> dict[str, Any]:
+        """Return the BOOKED head (latest committed W/M), never a staged candidate.
+
+        The acceptance sampler runs against this snapshot so a staged training
+        step cannot influence trial results, and the result stays attributable
+        to one concrete checkpoint revision / head schema version.
+        """
+        with self._lock:
+            return {
+                "revision": int(self.state["revision"]),
+                "schema_version": int(self.state["schema_version"]),
+                "labels": copy.deepcopy(self.state["labels"]),
+                "W": copy.deepcopy(self.state["W"]),
+            }
+
+    def record_event(self, event_type: str, detail: dict[str, Any]) -> None:
+        """Append an activity-log entry and persist it (used by the acceptance tool)."""
+        with self._lock:
+            self._event(self.state, event_type, detail)
+            self.store.save(self.state)
+
     # ----------------------------------------------------------------- events
 
     def _event(self, state: dict[str, Any], event_type: str, detail: dict[str, Any]) -> None:

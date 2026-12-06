@@ -8,6 +8,7 @@
 </head>
 <body>
   <script id="boot-state" type="application/json">{{ boot|tojson }}</script>
+  <script id="acceptance-boot" type="application/json">{{ acceptance_boot|tojson }}</script>
 
   <header class="topbar">
     <div class="topbar-inner">
@@ -134,6 +135,58 @@
       </div>
     </div>
 
+    <!-- 分类验收样例试算（全宽） -->
+    <section class="card acceptance-card" id="acceptanceCard">
+      <div class="card-head">
+        <div>
+          <h2>⑤ 分类验收样例试算（边缘质检机）</h2>
+          <p class="card-hint">为 6 项特征分别填写允许的<b>离散读数</b>和本轮最多试算的组合数，用<b>开跑时已入账的分类头</b>为每个标签找一组实际判中它的读数；logit 同分时取列序靠前的标签。组合按需懒枚举，不展开全表。命中样例与实算条数见下方结果；允许组合全部试完仍无法命中的标签标为<b>不可达</b>，额度用尽仍无结论的标为<b>待核</b>。</p>
+        </div>
+        <span class="pill" id="acceptanceStalePill" hidden>样例基于旧检查点</span>
+      </div>
+
+      <div class="acceptance-grid">
+        <div class="acc-form-col">
+          <div class="table-wrap acc-domains-wrap">
+            <table class="acc-domains-table" id="accDomainsTable">
+              <thead>
+                <tr><th>#</th><th>特征</th><th>允许的离散读数（逗号分隔，重复值自动去重并升序）</th></tr>
+              </thead>
+              <tbody id="accDomainsBody"></tbody>
+            </table>
+          </div>
+          <div class="acc-controls">
+            <label class="field">
+              <span>本轮最多试算组合数（额度）</span>
+              <input type="number" id="accBudgetInput" min="1" max="1000000" step="1" value="5000">
+            </label>
+            <label class="acc-check">
+              <input type="checkbox" id="accReverifyInput" checked>
+              <span>开跑前先重验上一轮命中样例（复测同样占用额度）</span>
+            </label>
+            <div class="acc-actions">
+              <button type="button" class="btn btn-outline btn-sm" id="accFillDemoBtn">填入示例读数域</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="accClearDomainsBtn">清空读数</button>
+              <button type="button" class="btn btn-primary btn-lg" id="accRunBtn">▶ 生成验收样例</button>
+            </div>
+          </div>
+          <div class="form-error" id="accFormError" hidden></div>
+          <p class="rule-note" id="accRuleNote"></p>
+        </div>
+
+        <div class="acc-result-col">
+          <div id="accLatestPanel" class="acc-latest"></div>
+          <details class="acc-history-box">
+            <summary>历轮验收记录（最多保留 30 轮）<span id="accHistoryCount"></span></summary>
+            <div id="accHistoryList"></div>
+          </details>
+          <div class="acc-clear-row">
+            <button type="button" class="btn btn-ghost btn-sm" id="accClearRoundsBtn">清空全部验收记录</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <footer class="footer">
       <div class="flow-legend">
         <span class="legend-item"><b>暂扣</b>：候选步只存于 staged，检查点 W/M 不变</span>
@@ -148,5 +201,6 @@
 
   <div class="toast-stack" id="toastStack"></div>
   <script src="{{ url_for('static', filename='app.js') }}"></script>
+  <script src="{{ url_for('static', filename='app-acceptance.js') }}"></script>
 </body>
 </html>

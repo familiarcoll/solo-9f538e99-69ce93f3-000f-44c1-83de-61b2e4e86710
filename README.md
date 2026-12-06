@@ -4,6 +4,10 @@
 内置带 SGD 动量的 softmax 多类线性分类器；网页支持标签增删/重排、带标签编号的
 小批样本实训一步、训练结果暂扣、暂扣期间申请迁移、结算后按稳定编号继承权重与动量。
 
+**分类验收样例试算（边缘质检机）**：质检员为 6 项特征分别填写允许的离散读数与本轮
+试算额度，控制台用「开跑时已入账的分类头」为每个标签找一组实际判中它的读数组合，
+按需懒枚举（不展开全表），自动区分命中 / 不可达 / 待核，并支持新一轮重验旧样例。
+
 ## 核心规则
 
 - 每个标签有**稳定编号**（`L1`、`L2`…，单调递增、重排不变号、删除不复用）。
@@ -19,6 +23,27 @@
 - 所有写表单携带 `base_revision` / `base_schema_version`；换版或检查点推进后，
   旧表单返回 `409 stale_form` 且不修改检查点。
 
+## 分类验收样例试算规则（边缘质检机）
+
+- 质检员在「⑤ 分类验收样例试算」卡片为 **6 项特征各填一组允许的离散读数**
+  （逗号分隔，自动去重并升序）并设置**本轮最多试算的组合数 `max_trials`（额度）**。
+- 引擎以**开跑那一刻已入账的分类头**（当前检查点 `W` 与标签列序，**不含暂扣候选步**）
+  为每个标签找一组实际 `argmax` 判中它的读数；多个标签 logit 同分时
+  **取列序最靠前**的标签（`np.argmax` 的首最大值语义）。
+- 组合用 `itertools.product` **懒枚举 + 分块（每块 2048）NumPy 评估**，从不一次性
+  展开全表；空间再大（如 50⁶≈156 亿）也只取需要的前若干块。
+- 每个标签三种结论：
+  - **命中 hit**：找到读数组合，实算到该标签编号；记录读数、命中列与“第几条组合命中”。
+  - **不可达 unreachable**：允许组合已**全部试完**，没有任何组合判中它。
+  - **待核 pending**：**试算额度先用尽**、空间尚未枚举完且仍未找到。
+- 页面列出每个标签的命中样例、结论与**实算条数（含复测）**、组合空间、枚举数与停止原因。
+- **新一轮可先重验上一轮命中样例**（默认勾选）：读数仍在本轮允许范围内、且在当前已入账
+  头上实算仍命中**原标签编号**才算覆盖（来源标 `reverify`）。**每次复测本身也是一次分类
+  实算，同样占用额度**（失配也收费）；读数超域、标签已删除的不收费并注明原因。
+- 试算结果绑定开跑时快照的 `revision/schema_version`（**结果归原版**）。之后检查点推进
+  （训练入账）或换版（迁移）时，旧轮与旧样例标记 **stale（旧版待重验）**，当前版需重验。
+- 验收轮次持久化在独立文件 `data/acceptance.json`（与检查点分离，原子写入），最多保留 30 轮。
+
 ## 用 Docker Compose 启动（推荐）
 
 ```bash
@@ -26,8 +51,9 @@ docker compose up --build
 # 打开 http://localhost:8000
 ```
 
-- 容器内 Gunicorn（单 worker + 8 线程），检查点持久化在命名卷 `qc-head-migration-data`
-  的 `/app/data/checkpoint.json`，`docker compose down` 不丢数据；
+- 容器内 Gunicorn（单 worker + 8 线程），检查点与验收文档持久化在命名卷
+  `qc-head-migration-data` 的 `/app/data/checkpoint.json` 与
+  `/app/data/acceptance.json`，`docker compose down` 不丢数据；
   加 `-v` 或 `docker compose down -v` 可清除。
 - 健康检查：`GET /api/health`。
 - 首次启动若无检查点，会写入确定性种子（L1 划痕 / L2 凹陷 / L3 污渍 / L4 裂纹，
@@ -38,6 +64,8 @@ docker compose up --build
 ```bash
 docker compose exec qc-head-migration \
   python scripts/verify_flow.py --base-url http://127.0.0.1:8000
+docker compose exec qc-head-migration \
+  python scripts/verify_acceptance.py --base-url http://127.0.0.1:8000
 ```
 
 ## 本地开发运行
@@ -52,7 +80,8 @@ python run.py            # 默认 0.0.0.0:8000，可用 QC_PORT / QC_DATA_DIR / 
 独立端到端验收（脚本会自行在 8011 端口拉起临时服务、使用临时检查点）：
 
 ```bash
-python scripts/verify_flow.py
+python scripts/verify_flow.py          # 迁移控制台 81 项
+python scripts/verify_acceptance.py    # 验收样例试算 57 项（自起临时服务 :8015）
 ```
 
 ## 网页操作流程
@@ -69,6 +98,10 @@ python scripts/verify_flow.py
 4. 右侧「当前检查点」用 W / M 两个页签查看全部权重与动量（热力底色、列范数、
    悬停看全精度）；「活动与入账日志」记录全部关键动作。
 5. 「重置演示检查点」可恢复确定性种子（有确认）。
+6. 底部全宽「⑤ 分类验收样例试算」：填 6 项特征的离散读数与试算额度，点
+   「生成验收样例」。结果表给出每个标签的命中读数 / 不可达 / 待核、实算条数与
+   停止原因；勾选「先重验上一轮命中样例」后，新一轮先复测旧样例（占额度）；
+   检查点变更后旧轮显示「旧版待重验」徽标。历轮记录可折叠查看、可一键清空。
 
 ## HTTP API（JSON）
 
@@ -83,24 +116,30 @@ python scripts/verify_flow.py
 | POST | `/api/migration/request` | 提交目标标签列表 `target_labels: [{id?: "L1"|null, name}]`；有暂扣则排队，否则立即切换 |
 | POST | `/api/migration/cancel` | 取消排队中的迁移申请 |
 | POST | `/api/reset` | 重建确定性种子检查点 |
+| GET | `/api/acceptance/state` | 验收样例文档（历轮、当前 head revision/schema、各轮 stale 标记） |
+| POST | `/api/acceptance/run` | 跑一轮验收：`domains`（6 个离散读数数组/逗号串）、`max_trials`、`reverify?` |
+| POST | `/api/acceptance/clear` | 清空全部验收轮次（不影响检查点） |
 
 错误响应统一为 `{"ok": false, "error": {"code": ..., "message": ...}}`；
 版本令牌过期为 `409 stale_form`，状态冲突（如已有暂扣）为 `409 staged_exists`，
-参数问题为 `400 validation_error`。
+参数问题为 `400 validation_error`（验收读数域 / 额度校验同走此码）。
 
 ## 目录
 
 ```
 app/
-  classifier.py   # NumPy softmax + SGD 动量（唯一数学实现）
-  seed.py         # 确定性种子检查点
-  store.py        # 原子 JSON 检查点存储
-  studio.py       # 状态机：暂扣/排队/结算/迁移继承/版本拒收
-  routes.py       # Flask 路由与 JSON API
+  classifier.py     # NumPy softmax + SGD 动量（唯一数学实现）
+  acceptance.py     # 验收样例试算：懒枚举/分块 argmax、重验、不可达/待核、版本归原
+  seed.py           # 确定性种子检查点
+  store.py          # 原子 JSON 存储（检查点 + 验收文档共用）
+  studio.py         # 状态机：暂扣/排队/结算/迁移继承/版本拒收 + 已入账头快照
+  routes.py         # Flask 路由与 JSON API（含 /api/acceptance/*）
   templates/index.html
-  static/app.js   # 原生 JS 控制台（无 CDN 依赖）
+  static/app.js            # 原生 JS 控制台（无 CDN 依赖）
+  static/app-acceptance.js # 验收样例试算卡片（原生 JS 独立模块）
   static/styles.css
-scripts/verify_flow.py  # 81 项端到端/数值一致性验收
+scripts/verify_flow.py        # 81 项迁移控制台端到端/数值一致性验收
+scripts/verify_acceptance.py  # 57 项验收样例试算端到端验收
 Dockerfile / docker-compose.yml / requirements.txt
 docs/               # 实测输出存档
 DELIVERY.md         # 交付报告（功能、实测结果、待补项）

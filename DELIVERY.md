@@ -1,9 +1,9 @@
 # 交付报告：缺陷分类头迁移页（Flask + NumPy）
 
-- 交付时间：2026-12-06
-- 工作目录：`/workspace`（git 仓库，基线提交 `37c93b5`，分支 `main`）
+- 交付时间：2026-12-06（同日追加「分类验收样例试算」能力，见 §6）
+- 工作目录：`/workspace`（git 仓库，基线提交 `654aaf4`，分支 `main`）
 - 交付形态：可运行的 Flask 单页控制台 + NumPy 分类器 + Docker Compose 启动件 + 端到端验收脚本与实测存档
-- 改动状态：全部为新增文件（`git status` 可见未跟踪），**未执行 git commit**（任务未要求提交；需要的话可按仓库约定提交）
+- 改动状态：本轮在既有交付树上**新增/修改**验收样例相关文件（详见 §6.4），**未执行 git commit**（任务未要求提交；需要的话可按仓库约定提交）
 
 ---
 
@@ -198,6 +198,91 @@ UI 测试结果：32 通过 / 0 失败
 
 ---
 
+## 6. 分类验收样例试算（本轮新增，边缘质检机可直接试跑）
+
+### 6.1 需求逐条对照
+
+| # | 需求 | 实现位置 | 状态 |
+| --- | --- | --- | --- |
+| 1 | 控制台填 6 项特征各自允许的**离散读数** + 本轮最多试算组合数 | `app/acceptance.py:parse_domains/parse_budget`；页面 `app-acceptance.js` 读数表 + 额度输入 | ✅ |
+| 2 | 用**开跑时已入账的分类头**为每个标签找一组实际判中它的读数 | `Studio.booked_head_snapshot()`（只取已入账 W/列序，显式排除 staged 候选）；`AcceptanceService.run_round` 开跑即快照 | ✅ |
+| 3 | **同分取列序靠前**的标签 | `np.argmax`（首最大值）；`verify_acceptance.py` 用等偏置构造永久并列断言取列 0 | ✅ |
+| 4 | 页面列出**命中样例和实算条数** | 结果表逐标签给读数/命中列/“第几条组合命中”，徽标给 `trials_used`（含复测）/空间/枚举数/停止原因 | ✅ |
+| 5 | 所有允许组合都无法命中 → **不可达**；额度用尽无结论 → **待核** | 空间枚举完仍无命中标 `unreachable`；预算先用完且空间未尽标 `pending`（`stop_reason` 三态） | ✅ |
+| 6 | 新一轮可**先重验旧样例**：读数仍在允许范围且实算命中**原标签编号**才算覆盖 | 开跑先跑 recheck：域内 + 当前头 argmax==原标签列才 `reverify` 覆盖；超域/删标签注明且不收费 | ✅ |
+| 7 | **复测也占额度** | 每次复测（含失配）`trials_used += 1`；断言 `trials_used == 复测次数 + 枚举数` | ✅ |
+| 8 | 试算中检查点变了，**结果归原版，当前版需重验** | 轮次绑定开跑快照 `head_revision/head_schema_version`；快照装饰器按当前检查点计算 `stale`，页面显示「旧版待重验」 | ✅ |
+| 9 | 组合量大时**按需取值，避免一次展开全表** | `itertools.product` 生成器 + 每块 2048 条 NumPy 向量化；实测 50⁶≈156 亿空间 0.04s 返回，仅算所需块 | ✅ |
+| 10 | Docker Compose 启动，网页可生成和重验 | 复用既有 Compose（新文件随 `COPY app/scripts` 进镜像）；网页卡片可生成、可勾选重验 | ✅（配置层核对通过；沙箱无 Docker 引擎，见 §4 与 6.5） |
+| 11 | 完工前核对改动，试跑不可达、额度耗尽、重验，写清功能/实测/待补 | 见 §6.3、§6.4、§4；新增 `docs/acceptance-*.txt` 实测存档 | ✅ |
+
+### 6.2 关键设计
+
+- **独立文档、不动检查点状态机**：验收轮次写在 `data/acceptance.json`（`JsonCheckpointStore`
+  原子落盘），与 `checkpoint.json` 分离；原 81 项迁移/暂扣/换版逻辑零改动、回归全绿。
+  验收动作只向活动日志追加 `acceptance-round / acceptance-cleared` 事件，**永不修改 W/M**。
+- **试算口径**：`logits = [x,1]·W`，`argmax` 决定标签；分块 `classify_chunk` 一次算 2048 行。
+- **额度语义**：`max_trials` 同时约束「复测次数 + 枚举条数」；命中全部标签即提前停
+  （`all_labels_hit`），避免无谓试算。
+- **轮次保留**：最多 30 轮，新轮在前；`round_seq` 持续累加不复用。
+- **并发**：`AcceptanceService` 自带 `RLock`，与 Studio 的锁各自独立；Gunicorn 单 worker
+  多线程下线程安全。
+
+### 6.3 实测结果（均为本轮真实运行）
+
+1. **专用端到端验收 `scripts/verify_acceptance.py`：57 通过 / 0 失败**
+   （脚本自起临时服务、临时 `checkpoint.json`/`acceptance.json`，并用 NumPy 对已入账 W
+   独立复算每个命中样例的 argmax）。覆盖：页面/静态资源/空文档、全标签命中 + 独立复算 +
+   同分列序、重验覆盖/复测占额/超域不收费/删标签、额度=1→待核、单点空间→3 个不可达、
+   暂扣候选不参与、提交后旧轮 stale、新轮绑当前版、50⁶ 大空间懒枚举 0.04s、9 类输入校验
+   400、混用类型去重升序、重启持久化、30 轮上限。存档 `docs/acceptance-verify-output.txt`。
+2. **真实浏览器 DOM 点击（jsdom 26 + Node 22 对运行中的 Flask）：29 通过 / 0 失败**，
+   存档 `docs/acceptance-ui-dom-output.txt`。模拟：读数表 6 框预填、清空/示例、生成一轮、
+   额度=1 出「待核」、单点空间出「不可达」、空读数内联报错、第二轮「复测覆盖」徽标与统计、
+   全程无未捕获脚本错误。
+3. **原迁移控制台回归 `scripts/verify_flow.py`：81 通过 / 0 失败**（无回归）。
+4. **容器形态核对**：按 Dockerfile CMD 用
+   `gunicorn --workers 1 --threads 8 app.wsgi:app` 实启，`/api/health`、`/`、
+   `/api/acceptance/state` 均 200，跑一轮 4 标签全命中；`docker-compose.yml` 经 PyYAML
+   解析通过（服务 `qc-head-migration`、命名卷 `qc-head-migration-data`，新文件随镜像内置）。
+5. **手工接口实测要点**（真实 HTTP）：
+   - 示例读数域（4⁶=4096）首块即 4 标签全命中，`trials_used=2048`，独立复算 argmax 全对；
+   - 重验同域额度 10：复测 4 次全盖、`trials_used=4`、枚举 0、来源全为 `reverify`；
+   - 大头训练 6 步后重验：`attempted=4 / covered=2 / mismatch=2`，失配照样各扣 1 次后恢复枚举；
+   - 额度=1（4096 空间）：`hit=1 / pending=3 / unreachable=0`，`budget_exhausted`；
+   - 单点空间：`hit=1 / unreachable=3 / pending=0`，`space_exhausted`；
+   - 训练入账后旧轮 `stale=true`（结果归原版 revision=1），换版后按 schema 同样判 stale。
+
+### 6.4 本轮改动文件清单
+
+新增：
+
+- `app/acceptance.py`：验收试算引擎（域解析、懒枚举分块、重验、三态结论、stale 装饰、独立存储）
+- `app/static/app-acceptance.js`：验收卡片前端（原生 JS 独立模块，带 toast 兜底）
+- `scripts/verify_acceptance.py`：57 项端到端验收
+- `docs/acceptance-verify-output.txt`、`docs/acceptance-ui-dom-output.txt`：实测存档
+
+修改：
+
+- `app/studio.py`：新增 `booked_head_snapshot()` 与 `record_event()`（公开方法，不破坏既有接口）
+- `app/__init__.py`：装配 `AcceptanceService` 与 `QC_ACCEPTANCE` 路径
+- `app/routes.py`：新增 `GET /api/acceptance/state`、`POST /api/acceptance/run|clear` 与 `AcceptanceError` 处理
+- `app/templates/index.html`：新增「⑤ 分类验收样例试算」全宽卡片与 acceptance boot 脚本
+- `app/static/app.js`：暴露共享 `window.S`，状态刷新时联动验收模块；其余逻辑不变
+- `app/static/styles.css`：验收卡片样式
+- `.gitignore` / `.dockerignore`：忽略运行期 `data/acceptance.json(.tmp)`
+- `README.md`：规则、网页流程、API 表、目录、验收命令
+
+### 6.5 待补项（验收能力相关）
+
+1. 沙箱无 Docker 引擎，`docker compose up --build` 未在本机实跑；已用同版本
+   Flask/NumPy/Gunicorn 真实 HTTP 实测，需在有 Docker 的环境做首次镜像构建确认。
+2. 验收试算为单实例工具，未做多副本分布式额度协调；当前 1 worker + 线程锁已足够。
+3. 读数域目前按标量离散值精确匹配去重；未支持区间/步长自动生成（可作为后续增强）。
+4. 历轮最多保留 30 轮（环形截断），未提供单轮导出/下载 JSON（接口已返回完整结构，可后加）。
+
+---
+
 ## 5. 复现实验的最短路径
 
 ```bash
@@ -205,12 +290,16 @@ UI 测试结果：32 通过 / 0 失败
 docker compose up --build
 curl -s http://127.0.0.1:8000/api/health
 docker compose exec qc-head-migration \
-  python scripts/verify_flow.py --base-url http://127.0.0.1:8000   # 注意会 reset 检查点
+  python scripts/verify_flow.py --base-url http://127.0.0.1:8000        # 注意会 reset 检查点
+docker compose exec qc-head-migration \
+  python scripts/verify_acceptance.py --base-url http://127.0.0.1:8000  # 验收样例 57 项
 
 # 方式二：本地（本次实测方式）
 python -m pip install -r requirements.txt
 python scripts/verify_flow.py          # 81 项，自起临时服务
+python scripts/verify_acceptance.py    # 57 项，自起临时服务 :8015
 # 另开终端：python run.py 后浏览器访问 http://localhost:8000 手工体验
 ```
 
-实测存档：`docs/verify-output.txt`（81/0）、`docs/ui-dom-output.txt`（32/0）。
+实测存档：`docs/verify-output.txt`（81/0）、`docs/ui-dom-output.txt`（32/0）、
+`docs/acceptance-verify-output.txt`（57/0）、`docs/acceptance-ui-dom-output.txt`（29/0）。

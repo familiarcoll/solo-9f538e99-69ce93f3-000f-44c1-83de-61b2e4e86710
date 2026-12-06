@@ -7,6 +7,7 @@ from pathlib import Path
 
 from flask import Flask, request
 
+from .acceptance import AcceptanceService
 from .store import JsonCheckpointStore
 from .studio import Studio
 
@@ -25,9 +26,16 @@ def create_app(data_dir: str | os.PathLike[str] | None = None) -> Flask:
     checkpoint_path = os.environ.get(
         "QC_CHECKPOINT", str(Path(data_path) / "checkpoint.json")
     )
+    acceptance_path = os.environ.get(
+        "QC_ACCEPTANCE", str(Path(data_path) / "acceptance.json")
+    )
 
     store = JsonCheckpointStore(checkpoint_path)
-    app.extensions["studio"] = Studio(store)
+    studio = Studio(store)
+    app.extensions["studio"] = studio
+    app.extensions["acceptance"] = AcceptanceService(
+        studio, JsonCheckpointStore(acceptance_path)
+    )
 
     from .routes import bp, register_error_handlers
 
