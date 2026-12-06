@@ -1,0 +1,29 @@
+services:
+  qc-head-migration:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: qc-head-migration:latest
+    container_name: qc-head-migration
+    ports:
+      - "8000:8000"
+    environment:
+      QC_DATA_DIR: /app/data
+      QC_PORT: "8000"
+    volumes:
+      - qc-checkpoint-data:/app/data
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request,sys; r=urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3); sys.exit(0 if r.status==200 else 1)"
+      interval: 10s
+      timeout: 4s
+      retries: 5
+      start_period: 8s
+
+volumes:
+  qc-checkpoint-data:
+    name: qc-head-migration-data

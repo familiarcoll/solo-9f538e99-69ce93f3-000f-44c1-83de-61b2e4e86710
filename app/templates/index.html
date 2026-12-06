@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>缺陷分类头迁移控制台 · Flask + NumPy</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+</head>
+<body>
+  <script id="boot-state" type="application/json">{{ boot|tojson }}</script>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark">QC</div>
+        <div>
+          <h1>缺陷分类头迁移控制台</h1>
+          <p class="subtitle">多类线性分类器 · SGD 动量 · 标签按稳定编号继承权重与动量</p>
+        </div>
+      </div>
+      <div class="header-meta">
+        <div class="badges" id="versionBadges" aria-live="polite"></div>
+        <div class="header-actions">
+          <button type="button" class="btn btn-ghost" id="refreshBtn">刷新状态</button>
+          <button type="button" class="btn btn-danger-ghost" id="resetBtn">重置演示检查点</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="page">
+    <div id="globalBanner"></div>
+    <section id="statusPanel" class="status-panel" aria-live="polite"></section>
+
+    <div class="grid">
+      <!-- 左列：标签编排 + 实训 -->
+      <div class="col col-left">
+        <section class="card" id="labelCard">
+          <div class="card-head">
+            <div>
+              <h2>① 标签编排（分类头）</h2>
+              <p class="card-hint">可增删、上移/下移重排。每个标签有稳定编号（L1、L2…），重排不换号；新增标签提交后才分配新号，权重与动量从零起步。</p>
+            </div>
+            <span class="pill" id="draftDirtyPill" hidden>草稿有未提交调整</span>
+          </div>
+
+          <div class="label-draft" id="labelDraft"></div>
+
+          <div class="label-actions">
+            <button type="button" class="btn btn-outline" id="addLabelBtn">＋ 添加标签</button>
+            <button type="button" class="btn btn-ghost" id="discardDraftBtn">放弃草稿</button>
+            <span class="spacer"></span>
+            <button type="button" class="btn btn-primary" id="submitMigrationBtn">申请迁移 / 应用标签调整</button>
+          </div>
+          <p class="rule-note" id="migrationRuleNote"></p>
+          <div class="form-error" id="labelFormError" hidden></div>
+        </section>
+
+        <section class="card" id="trainCard">
+          <div class="card-head">
+            <div>
+              <h2>② 小批样本实训一步</h2>
+              <p class="card-hint">每行样本填写 6 个特征并选择<b>标签编号</b>。执行一次带动量的软最大交叉熵更新，结果先<b>暂扣</b>，检查点不变；随后可提交入账或丢弃。</p>
+            </div>
+          </div>
+
+          <div class="train-controls">
+            <label class="field">
+              <span>学习率 lr</span>
+              <input type="number" id="lrInput" step="0.01" min="0.0001" max="10" value="0.10">
+            </label>
+            <label class="field">
+              <span>动量 μ</span>
+              <input type="number" id="momentumInput" step="0.05" min="0" max="0.999" value="0.90">
+            </label>
+            <div class="train-batch-actions">
+              <button type="button" class="btn btn-outline btn-sm" id="addSampleBtn">＋ 添加样本行</button>
+              <button type="button" class="btn btn-outline btn-sm" id="exampleBatchBtn">填入示例批次</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="clearBatchBtn">清空样本</button>
+            </div>
+          </div>
+
+          <div class="table-wrap batch-wrap">
+            <table class="batch-table" id="batchTable">
+              <thead></thead>
+              <tbody id="batchBody"></tbody>
+            </table>
+          </div>
+
+          <details class="csv-box">
+            <summary>CSV 批量粘贴（每行：标签编号 <b>或</b> L 编号, 特征1…特征6）</summary>
+            <textarea id="csvText" rows="4" placeholder="1,0.82,0.35,0.55,0.90,0.78,0.20&#10;L2,0.45,0.80,0.42,0.35,0.30,0.85"></textarea>
+            <div class="csv-actions">
+              <button type="button" class="btn btn-outline btn-sm" id="csvParseBtn">解析并追加到表格</button>
+            </div>
+          </details>
+
+          <div class="train-actions">
+            <button type="button" class="btn btn-primary btn-lg" id="trainBtn">▶ 用该小批实训一步（结果暂扣）</button>
+            <span class="token-hint" id="trainTokenHint"></span>
+          </div>
+          <div class="form-error" id="trainFormError" hidden></div>
+        </section>
+      </div>
+
+      <!-- 右列：权重动量 + 日志 -->
+      <div class="col col-right">
+        <section class="card" id="weightsCard">
+          <div class="card-head">
+            <div>
+              <h2>③ 当前检查点：权重与动量</h2>
+              <p class="card-hint">列按当前标签头顺序排列，列头显示序号、名称与稳定编号；最后一行为偏置（常数 1）。迁移后保留标签的整列（W 与 M）按编号继承最新入账值。</p>
+            </div>
+          </div>
+          <div class="matrix-tabs" role="tablist">
+            <button type="button" class="tab active" data-matrix="W" role="tab">权重 W</button>
+            <button type="button" class="tab" data-matrix="M" role="tab">动量 M</button>
+            <span class="matrix-meta" id="matrixMeta"></span>
+          </div>
+          <div class="table-wrap matrix-wrap">
+            <table class="matrix-table" id="matrixTable"></table>
+          </div>
+        </section>
+
+        <section class="card" id="activityCard">
+          <div class="card-head">
+            <div>
+              <h2>④ 活动与入账日志</h2>
+              <p class="card-hint">暂扣、排队、提交、丢弃、换版与旧表单拒收均留痕。</p>
+            </div>
+          </div>
+          <ul class="activity-list" id="activityList"></ul>
+        </section>
+      </div>
+    </div>
+
+    <footer class="footer">
+      <div class="flow-legend">
+        <span class="legend-item"><b>暂扣</b>：候选步只存于 staged，检查点 W/M 不变</span>
+        <span class="legend-arrow">→</span>
+        <span class="legend-item"><b>申请迁移</b>：标签目标排队，不立即切换</span>
+        <span class="legend-arrow">→</span>
+        <span class="legend-item"><b>提交/丢弃</b>：结算暂扣步后才按编号换版</span>
+      </div>
+      <p class="footer-note">启动：<code>docker compose up --build</code> 后访问 <a href="/">http://localhost:8000</a> ｜ 本地：<code>pip install -r requirements.txt &amp;&amp; python run.py</code></p>
+    </footer>
+  </main>
+
+  <div class="toast-stack" id="toastStack"></div>
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>
